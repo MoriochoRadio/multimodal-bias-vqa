@@ -1,0 +1,11 @@
+{
+  "name": "v6_7b",
+  "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+  "load_4bit": true,
+  "max_new_tokens": 96,
+  "image_max_side": 768,
+  "prompt_id": "v6",
+  "few_shot": [],
+  "self_review": false,
+  "note": "7B+v6(균형CoT), max_new_tokens=96(속도). dev balanced=0.9217(ambig .913/disambig .930) — 200토큰(0.9233)과 동일수준. device_map 미지정=기본 {'':0}(단일GPU 통째, CPU오프로드 방지). T4는 compute fp16 자동."
+}

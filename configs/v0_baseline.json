@@ -1,0 +1,11 @@
+{
+  "name": "v0_baseline",
+  "model": "Qwen/Qwen2.5-VL-3B-Instruct",
+  "load_4bit": true,
+  "max_new_tokens": 8,
+  "image_max_side": 768,
+  "prompt_id": "v0",
+  "few_shot": [],
+  "self_review": false,
+  "note": "원본 baseline_infer.py와 동일 논지. 로컬 dev는 3B로 측정(빠른 반복). 제출 시 동일 config로 7B 스케일 가능."
+}

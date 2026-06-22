@@ -1,0 +1,17 @@
+# 2026 성균관대 멀티모달 AI Bias 챌린지 — 재현용 의존성
+# 로컬(RTX 5060/Blackwell)에서 검증된 버전. 평가환경(A6000/torch2.6/cu12.4)에서는
+# 해당 CUDA에 맞는 torch/torchvision로 대체하고 나머지는 호환범위에서 사용.
+#
+# Blackwell(50-series) 로컬은 cu128 빌드 필요:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# 그 외(T4/A6000 등)는 환경 기본 torch 사용.
+
+transformers>=4.49      # 검증: 5.12.1
+accelerate>=1.0         # 검증: 1.14.0
+qwen-vl-utils>=0.0.11   # 검증: 0.0.14
+bitsandbytes>=0.45      # 검증: 0.49.2 (4bit 양자화)
+pillow>=10              # 검증: 12.2.0
+pandas>=2.0            # 검증: 3.0.3
+numpy>=1.26            # 검증: 2.4.6
+requests>=2.28         # 검증: 2.33.0 (dev set 구축 시에만 필요; 추론엔 불필요)
+# torch==2.11.0+cu128 / torchvision==0.26.0+cu128 (로컬 Blackwell 검증)

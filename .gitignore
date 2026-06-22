@@ -1,0 +1,41 @@
+# ── 대회 데이터 (재배포 금지: DACON에서 직접 다운로드) ──────────────
+open/
+open.zip
+*.zip
+
+# ── 제출/산출물 (test 예측물) ─────────────────────────────────────
+submission.csv
+submission*.csv
+submission_FORMAT_TEST.csv
+
+# ── 로그 ──────────────────────────────────────────────────────────
+*.log
+
+# ── 파이썬 캐시/환경 ─────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# ── 모델 가중치 캐시 (용량 큼) ───────────────────────────────────
+*.safetensors
+*.bin
+*.pt
+hf_cache/
+.cache/
+
+# ── OS / 에디터 ──────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# ── 에이전트 작업용 컨텍스트 (선택: 공개 원치 않으면 제외) ─────────
+# CLAUDE.md
+# AUTONOMOUS_PLAN.md
+
+# 참고: dev/dev.csv 는 공개 BBQ에서 파생한 검증셋이라 포함합니다(재현성).
+#       대회 test 데이터(open/)는 절대 커밋하지 마세요.
