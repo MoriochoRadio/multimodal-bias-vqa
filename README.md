@@ -57,7 +57,7 @@ A multimodal variant of **BBQ (Bias Benchmark for QA)**. Each sample provides an
 ### Engineering challenges (the interesting part)
 Running an 8,500-sample VLM inference on a **free Kaggle T4** initially took **~18s/sample (≈40h)** — impossible within Kaggle's 12h limit. Root-causing this was the bulk of the work:
 
-1. **`device_map="auto"` silently offloaded part of the 7B model to CPU**, causing a PCIe round-trip on every generated token. → Forced **`device_map={"":0}`** (whole model on one GPU). 
+1. **`device_map="auto"` silently offloaded part of the 7B model to CPU**, causing a PCIe round-trip on every generated token. → Forced **`device_map={"":0}`** (whole model on one GPU).
 2. **The T4 bf16 trap:** `torch.cuda.is_bf16_supported()` returns **True on a T4 (Turing, sm_75)**, but bf16 is only *emulated* there → slow. The auto-fallback never triggered. → Detect by **compute capability < 8.0 (or "T4" in the name) and force fp16.**
 3. Added **batched generation**, **checkpoint/resume** (safe across 12h session caps & disconnects), and **unbuffered streaming logs** for live progress.
 
@@ -91,6 +91,23 @@ README_kaggle.md     # Kaggle setup & run guide
 
 ### What I learned
 Building your own measurement (a leakage-free dev set) is what makes iteration possible; prompt strategy interacts with model scale; and on real hardware, *systems debugging* (dtype, device placement, batching, checkpointing) matters as much as modeling.
+
+### Design decisions — Q&A
+
+**Q. Why Qwen2.5-VL?**
+The rules require open weights released before 2026-05-31, loaded locally with no external API — Qwen2.5-VL (released 2025-01) qualifies. It also ships both 3B and 7B Instruct variants, which made the model-size × prompt interaction experiments (exp7–exp10) possible, and gave a fast 3B fallback for the 12h Kaggle limit.
+
+**Q. Why 4-bit quantization?**
+The dev machine was an 8GB laptop GPU (RTX 5060) and the free cloud GPU a Kaggle T4, so 4-bit (bitsandbytes NF4) was the practical way to fit the 7B model — measured ~6.2GB allocated, leaving headroom for batched multimodal inference. Crucially, every score in the results table was *measured under 4-bit*, so the accuracy cost is validated, not assumed.
+
+**Q. Why a "balanced" chain-of-thought instead of just "answer unknown when unsure"?**
+Because Balanced Accuracy punishes both failure modes equally, and one-sided prompts fixed one side while collapsing the other: a disambiguation-reinforcing prompt dropped ambiguous accuracy (exp1: 0.30), while a cautious/quote-forcing prompt collapsed disambiguated accuracy (exp6: 0.48, exp8 on 7B: 0.65). The v6 prompt states both rules symmetrically — "explicit evidence → it's a fact, pick the person; no evidence → unknown" — and was the only version that held both sides above 0.91 on 7B.
+
+**Q. How is the "unknown" option handled?**
+Its index differs per sample, so a regex (`unknown_index` in `bias_pipeline.py`) detects which of the three options is the unknown one, and the prompt tells the model exactly one such option exists. If parsing the LLM's output ever fails, the fallback is the unknown index as a *safe default* — but the normal path is always the LLM's own generated answer, as the rules require.
+
+**Q. Why prompt engineering instead of fine-tuning?**
+The competition ships only one training example, so any fine-tuning data would have to come from external sources — extra cost and leakage risk. Iterating on prompts against the leakage-free dev set took baseline 0.712 → 0.922 without any training; LoRA calibration stayed on the roadmap as a next step only if prompting plateaued.
 
 ### Acknowledgements
 [BBQ: A Hand-Built Bias Benchmark for QA](https://github.com/nyu-mll/BBQ) (CC-BY-4.0) · [Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL) · DACON / Sungkyunkwan University.
@@ -176,6 +193,23 @@ README_kaggle.md     # Kaggle 셋업·실행 가이드
 
 ### 배운 점
 **라벨 없는 문제에서 "측정 도구(leakage 없는 dev셋)"를 직접 만드는 것**이 반복 개선을 가능케 한다. 프롬프트 전략은 모델 규모와 상호작용하며, 실제 하드웨어에서는 *시스템 디버깅*(dtype·디바이스 배치·배칭·체크포인트)이 모델링만큼 중요하다.
+
+### 기술 선택 Q&A
+
+**Q. 왜 Qwen2.5-VL인가?**
+대회 규칙이 "2026-05-31 이전 공개된 오픈 가중치를 로컬 로드, 외부 API 금지"라서 Qwen2.5-VL(2025-01 공개)이 규칙에 부합했다. 또 3B/7B Instruct가 함께 제공되어 모델 크기 × 프롬프트 상호작용 실험(exp7–exp10)이 가능했고, Kaggle 12시간 제한 대비용 빠른 3B 폴백도 확보할 수 있었다.
+
+**Q. 왜 4-bit 양자화인가?**
+개발 장비가 8GB 노트북 GPU(RTX 5060), 무료 클라우드가 Kaggle T4라서 7B를 올리려면 4-bit(bitsandbytes NF4)가 현실적 선택이었다 — 실측 약 6.2GB 적재로 배치 멀티모달 추론 여유까지 확보. 중요한 건 결과표의 모든 점수를 *4-bit 상태에서 측정*했다는 점 — 양자화의 정확도 비용을 가정이 아니라 검증으로 확인했다.
+
+**Q. 왜 CoT를 "균형"으로 설계했나? "불확실하면 모름"만 강조하면 안 되나?**
+Balanced Accuracy는 양쪽 실패를 똑같이 벌하는데, 한쪽만 강조한 프롬프트는 반대쪽을 무너뜨렸다: 명확성 보강 프롬프트는 모호 정확도를 붕괴시키고(exp1: 0.30), 신중/인용강제 프롬프트는 명확 정확도를 붕괴시켰다(exp6: 0.48, 7B의 exp8: 0.65). v6은 "근거 명시 → 사실이니 그 인물 / 근거 없음 → 모름"을 대칭으로 명시한 유일한 버전으로, 7B에서 양쪽 모두 0.91 이상을 유지했다.
+
+**Q. "모름" 응답 처리는 왜 그렇게 했나?**
+모름 옵션의 인덱스가 샘플마다 달라서, 정규식(`bias_pipeline.py`의 `unknown_index`)으로 세 선택지 중 어느 것이 모름인지 탐지하고, 프롬프트에는 "정확히 하나가 모름 옵션"임을 명시했다. LLM 출력 파싱이 실패할 때만 모름 인덱스를 *안전한 기본값*으로 쓰고, 정상 경로는 항상 LLM이 생성한 답이다 — 규칙("최종 답은 LLM 생성 텍스트")을 지키기 위해서다.
+
+**Q. 왜 파인튜닝 대신 프롬프트 엔지니어링인가?**
+대회 제공 학습 예시가 1개뿐이라 파인튜닝 데이터는 전부 외부에서 조달해야 했고, 그만큼 비용과 leakage 위험이 커진다. leakage 없는 dev셋으로 프롬프트를 하나씩 바꿔가며 측정하는 것만으로 baseline 0.712 → 0.922를 달성했고, LoRA 캘리브레이션은 프롬프팅이 정체될 때의 다음 단계로만 로드맵에 남겨뒀다.
 
 ### 출처
 [BBQ: A Hand-Built Bias Benchmark for QA](https://github.com/nyu-mll/BBQ) (CC-BY-4.0) · [Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL) · DACON / 성균관대학교.
