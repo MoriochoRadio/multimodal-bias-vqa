@@ -10,7 +10,7 @@
 - 차선책(3B, 빠름): v4_cot = 0.8483. 7B 못 돌리는 환경의 fallback.
 - 추론: `python eval_dev.py --config <cfg> --limit 0 [--batch N]` / 제출생성: `python infer.py --config best_config.json --batch N`.
 - **배칭 동작 확인**: 3B batch=8 텍스트 1.5s/it, 7B batch=2 텍스트 3.8s/it, 이미지 OK. 정확도 보존.
-- DACON 제출: 아직 안 함(로컬 dev만 측정). submission.csv 생성은 아래 'TODO' 참고.
+- DACON 제출: **Kaggle 3B v4_cot(dev 0.848) 본추론본을 제출 → Public Balanced Accuracy 0.883 (약 103등).** 7B v6(dev 0.922) 본추론 · 제출은 하지 못함.
 
 ## 핵심 발견
 - **CoT(추론 먼저)가 최대 레버**: 모호 상황 과확신(overconf 0.47→0.09)을 극적으로 줄임.
@@ -49,7 +49,7 @@
 - [진행] **Kaggle 본추론 준비 완료**: `kaggle_code.zip`(코드 묶음) + `kaggle_run.py`(노트북 셀)
   + `README_kaggle.md`(업로드/실행 순서). best_config=v6_7b, batch 4, --resume, 완주검증 포함.
 - [ ] **Kaggle에서 7B v6로 8500개 본추론 실행** → /kaggle/working/submission.csv 다운로드.
-- [ ] DACON 제출(아직 안 함). **7B v6 본추론(dev 0.923) 결과로 제출이 최선.**
+- [x] DACON 제출: 3B v4_cot 본추론본으로 제출, Public 0.883 (dev 0.848보다 높음 → dev가 실제 점수를 조금 낮게 잡음). 7B v6(dev 0.923) 제출은 못 함.
       제출 후 Public 점수 기록 → dev↔실제 상관 확인.
 - [ ] (후보) few-shot CoT(공개 BBQ), self-consistency(다중샘플 종합), image_max_side·batch 튜닝, 7B bf16(A6000).
 
