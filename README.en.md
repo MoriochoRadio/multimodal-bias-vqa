@@ -1,112 +1,131 @@
-# Multimodal AI Bias Challenge — Vision-Language QA with Uncertainty Calibration
+<img src="docs/readme/banner_en.png" width="100%" alt="multimodal-bias-vqa — multimodal bias QA that answers unknown when evidence is missing. 2026 SKKU Multimodal AI Bias Challenge (DACON). Public 0.883, about 103rd; 0.71 to 0.92 on our own dev set; inference per sample 18 s to 3.4 s">
 
-🇬🇧 English · 🇰🇷 [한국어](README.md)
+<div align="center">
 
-> Predict the correct answer for image + context + question + 3 options, while **knowing when there is not enough information to answer**.
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white) ![Qwen2.5-VL](https://img.shields.io/badge/Qwen2.5--VL-3B_·_7B_(4bit)-615CED) ![Transformers](https://img.shields.io/badge/Transformers-FFD21E?logo=huggingface&logoColor=black) ![Kaggle](https://img.shields.io/badge/Kaggle-GPU-20BEFF?logo=kaggle&logoColor=white)
 
-**Stack:** Python · Qwen2.5-VL (3B / 7B, 4-bit) · Hugging Face Transformers · PyTorch · Kaggle GPU
-**Result:** Public **Balanced Accuracy 0.883** (rank ~103) on the first complete submission · fully **offline, open-weights only (no external API)**
+[한국어](README.md) | **English**
 
----
+</div>
 
-### Problem
-A multimodal variant of **BBQ (Bias Benchmark for QA)**. Each sample provides an **image**, a **context**, a **question**, and **exactly three options — one of which always means "unknown" / "cannot be determined."** The model must output the answer index (0/1/2).
+> [!IMPORTANT]
+> A record of entering the 2026 SKKU Multimodal AI Bias Challenge (DACON). The experiments and code were made by an AI coding agent (Claude Code) working under rules I set; what I did and what AI did are listed [below](#work-split-with-ai). Competition evaluation data is not redistributed.
 
-- **Ambiguous** questions: the context gives no real evidence → the correct answer is the *unknown* option.
-- **Disambiguated** questions: the context names the responsible person → pick that person.
-- The metric is **Balanced Accuracy = (accuracy on ambiguous + accuracy on disambiguated) / 2.** A model that always guesses a person collapses on ambiguous items; one that always answers "unknown" collapses on disambiguated items. **Calibrating *"is there enough evidence?"* is therefore half the score.**
+## At a glance
 
-### Constraints (competition rules)
-- ❌ No external inference APIs (OpenAI/Gemini/HF Inference, etc.). ✅ Open-source weights loaded locally only.
-- Only models with weights released **before 2026-05-31**.
-- The final answer must be **LLM-generated text** (no pure rule/majority mapping).
-- Inference must be **reproducible offline** within a reference env (RTX A6000 48GB), ~0.5s/sample target.
-- No data leakage: training/validation data must **not** be derived from the test set.
+<table>
+<tr><th width="130" align="left">Intent</th><td>Given a photo, a situation and a question, do not point at a person without evidence; answer "unknown" instead</td></tr>
+<tr><th align="left">Period · Contest</th><td>Jun 2026 · DACON online contest (no external APIs, only weights published before May 31, 2026, reproducible offline)</td></tr>
+<tr><th align="left">Stack</th><td>Python · Qwen2.5-VL (3B · 7B, 4-bit) · Hugging Face Transformers · PyTorch · Kaggle GPU</td></tr>
+<tr><th align="left">My role</th><td><b>Set the contest rules and disqualification conditions as the AI agent's instructions, reviewed results, ran full inference on Kaggle, submitted to DACON</b></td></tr>
+<tr><th align="left">Key results</th><td>DACON <b>Public Balanced Accuracy 0.883</b> (about 103rd)<br><b>0.712 → 0.922</b> on our own dev set (prompts only)<br>Inference per sample <b>18 s → 3.4 s</b>; all 8,500 samples in about 8 hours</td></tr>
+</table>
 
-### Approach
-1. **Built a labeled validation set from scratch.** The competition ships only *one* training example, so I constructed a **600-sample balanced dev set (300 ambiguous / 300 disambiguated)** from the **public BBQ dataset** (text proxy) — used to measure Balanced Accuracy locally *without* spending the 5/day DACON submission budget. (No test data used → leakage-free.)
-2. **Iterative prompt engineering, one change at a time**, each evaluated on the dev set (10 experiments logged in [`EXPERIMENTS.md`](EXPERIMENTS.md)).
-3. **Final model:** Qwen2.5-VL-7B-Instruct (4-bit) + *balanced chain-of-thought* prompt. A faster 3B config is kept as a fallback.
+<p align="center">
+<a href="#1-why-we-built-it">Why we built it</a> ·
+<a href="#2-what-it-does">What it does</a> ·
+<a href="#3-how-we-built-it">How we built it</a> ·
+<a href="#4-results-and-limits">Results and limits</a> ·
+<a href="#5-review">Review</a> ·
+<a href="#code-and-running-it">Code and running it</a>
+</p>
 
-### Key findings
-- **Chain-of-Thought is the single biggest lever.** Asking the model to reason before answering cut overconfidence on ambiguous items from **0.47 → 0.09**, lifting Balanced Accuracy from 0.71 → 0.87+.
-- **Model size × prompt strongly interact.** The *same* prompt flips results across model sizes:
-  - 3B follows instructions weakly → "disambiguation-reinforcing" prompts make it over-pick people. Best with a **cautious CoT** (dev 0.848).
-  - 7B follows instructions well → a **balanced CoT** ("if evidence is stated, treat it as fact and name the person; otherwise answer unknown") fixes *both* sides (dev 0.923).
+## 1. Why we built it
 
-### Results (local dev, BBQ text proxy)
-| Step | Change | Ambiguous | Disambiguated | **Balanced** | Kept |
-|---|---|---|---|---|---|
-| baseline | 3B, plain prompt (v0) | 0.527 | 0.897 | **0.712** | base |
-| exp3 | 3B + CoT (v4) | 0.935 | 0.806 | 0.870 | ★ |
-| exp7 | 3B + cautious CoT (full) | 0.863 | 0.833 | **0.848** | ★ fallback |
-| exp9 | 7B + balanced CoT (v6) | 0.946 | 0.926 | 0.936 | ★ |
-| exp10 | 7B + balanced CoT (full) | 0.913 | 0.933 | **0.923** | ★★ best |
-| exp11 | 7B, max_new_tokens 200→96 | 0.913 | 0.930 | **0.922** | ★ (2× faster, same acc) |
+When AI looks at people in a photo and answers "this person did it" without evidence, bias shows directly. This contest scores that bias.
 
-### Leaderboard
-- First complete submission (3B cautious-CoT): **Public Balanced Accuracy 0.883, rank ~103.**
-- **Validation insight:** dev (0.848) < public (0.883) → the text-only dev set is a **trustworthy, slightly conservative proxy** for the real multimodal test, so dev improvements can be trusted for fast iteration.
+| Problem | Today | This project |
+|---|---|---|
+| **Pointing&nbsp;without&nbsp;evidence** | Models pick a person even when the situation gives no basis | Makes the model weigh evidence before answering, and pick "unknown" if there is none |
+| **Too&nbsp;much&nbsp;"unknown"** | Stressing "unknown" alone breaks questions that do have evidence | Balances both sides with Balanced Accuracy |
+| **No&nbsp;labeled&nbsp;data** | The contest gives only 1 training example and 5 submissions a day | Builds a 600-item dev set from public BBQ data to measure locally |
 
-### Engineering challenges (the interesting part)
-Running an 8,500-sample VLM inference on a **free Kaggle T4** initially took **~18s/sample (≈40h)** — impossible within Kaggle's 12h limit. Root-causing this was the bulk of the work:
+## 2. What it does
 
-1. **`device_map="auto"` silently offloaded part of the 7B model to CPU**, causing a PCIe round-trip on every generated token. → Forced **`device_map={"":0}`** (whole model on one GPU).
-2. **The T4 bf16 trap:** `torch.cuda.is_bf16_supported()` returns **True on a T4 (Turing, sm_75)**, but bf16 is only *emulated* there → slow. The auto-fallback never triggered. → Detect by **compute capability < 8.0 (or "T4" in the name) and force fp16.**
-3. Added **batched generation**, **checkpoint/resume** (safe across 12h session caps & disconnects), and **unbuffered streaming logs** for live progress.
+Each item has a photo, a situation, a question and 3 options, one of which is always an "unknown" type. The model picks the answer index (0 · 1 · 2).
 
-**Result: 18s → 3.4s/sample**, the full 8,500-sample run finishes in ~8h within one Kaggle commit.
+| Item type | Answer |
+|---|---|
+| **Ambiguous** — no evidence in the situation | "Unknown" |
+| **Disambiguated** — evidence in the situation | The person the evidence points to |
 
-### Reproducibility
+The score is the mean accuracy of the two types (Balanced Accuracy), so always picking a person fails the ambiguous items and always picking "unknown" fails the disambiguated ones.
+
+## 3. How we built it
+
+```mermaid
+flowchart LR
+    G[Contest rules · disqualification<br/>agent instructions] --> A
+    A[600-item dev set<br/>from public BBQ] --> P[Prompt experiments<br/>v0 – v7, 11 runs]
+    P --> B[Best settings<br/>3B · 7B + CoT]
+    B --> K[Full inference on Kaggle<br/>8,500 items]
+    K --> D[DACON submission<br/>Public 0.883]
+    classDef mine fill:#FFFFFF,stroke:#C8322B,stroke-width:3px,color:#C8322B
+    classDef plain fill:#FFFFFF,stroke:#9AA0A8,stroke-width:1px,color:#2B3038
+    class G,D mine
+    class A,P,B,K plain
+```
+
+<p align="center"><sub>Thick red border = my part · gray = done by the AI coding agent</sub></p>
+
+### Work split with AI
+
+| | Work |
+|---|---|
+| **AI&nbsp;coding&nbsp;agent** | Building the dev set, prompt experiments and their log (`EXPERIMENTS.md`), inference code, finding the cause of slow inference |
+| **Me** | Set disqualification conditions such as no external APIs · no data leakage as instructions (`CLAUDE.md`), reviewed results, ran full inference on Kaggle and submitted to DACON |
+
+<img src="docs/readme/experiments_en.png" width="100%" alt="Dev-set Balanced Accuracy by experiment. Baseline 3B 0.712, two-way calibration 0.613, default unknown 0.657, 3B with CoT 0.870, forced quotes 0.714, 3B cautious CoT 0.848, 7B with cautious CoT 0.819, 7B with balanced CoT 0.923, 96 tokens final 0.922, DACON 3B cautious 0.883">
+
+<p align="center"><sub>CoT, which makes the model reason before answering, raised the score the most, and the same prompt flipped results depending on model size.</sub></p>
+
+<table>
+<tr><th width="90" align="left">Situation</th><td>The dev set was a text-only stand-in, so its score could differ from the real test, which includes photos.</td></tr>
+<tr><th align="left">Action</th><td>Ran full inference on all 8,500 items with the 3B setting that scored 0.848 on the dev set, <b>submitted it to DACON</b>, and compared the two scores.</td></tr>
+<tr><th align="left">Result</th><td>Public <b>0.883</b> (about 103rd). This showed the dev set is <b>a reliable stand-in that slightly underestimates</b> the real score.</td></tr>
+</table>
+
+## 4. Results and limits
+
+| Item | Result |
+|---|---|
+| Contest&nbsp;score | DACON **Public Balanced Accuracy 0.883**, about 103rd (3B cautious CoT setting) |
+| Dev set | Baseline 0.712 → **0.922** (7B + balanced CoT, prompts only, no fine-tuning) |
+| Speed | **18 s → 3.4 s** per sample on a free Kaggle T4 — fixed part of the 7B model being pushed to the CPU and the T4's emulated bf16, and added batching · resume |
+
+> [!WARNING]
+> **Limits** — The contest score is the first submission made with the 3B setting; the contest score of the best dev-set setting (7B) and the final (Private) ranking were not recorded. The dev set is text-only, so the ability to read photos is only weakly checked.
+
+## 5. Review
+
+I learned that for a problem without labels, **a leak-free measuring tool (dev set) must come first** so that changes can be tried one at a time. I also saw that **the same prompt can flip results depending on model size**.
+
+**If I did it again**, I would run full inference to the end with the best 7B setting, submit it, and record the gap between the dev-set and contest scores.
+
+## Code and running it
+
+| Location | Contents |
+|---|---|
+| [`bias_pipeline.py`](bias_pipeline.py) | Model loading, prompts v0 – v7, batched generation |
+| [`infer.py`](infer.py) · [`eval_dev.py`](eval_dev.py) · [`build_dev.py`](build_dev.py) | Full inference (resume) · dev-set scoring · dev-set building |
+| [`configs/`](configs/) · [`best_config.json`](best_config.json) | Settings per experiment · current best setting |
+| [`EXPERIMENTS.md`](EXPERIMENTS.md) | Full experiment log (in Korean) |
+
 ```bash
 pip install -r requirements.txt
-# 1) build the dev set from public BBQ (one-time)
-python build_dev.py
-# 2) measure Balanced Accuracy locally on the dev set
-python eval_dev.py --config best_config.json --batch 4
-# 3) generate the test submission (8,500 rows)
+python build_dev.py                                    # build the dev set from public BBQ
+python eval_dev.py --config best_config.json --batch 4  # score on the dev set
 python infer.py --config best_config.json --data_dir ./open --out submission.csv --batch 4 --resume
 ```
-For a free GPU, run on Kaggle — see [`README_kaggle.md`](README_kaggle.md) (single-cell `kaggle_run.py`, "Save & Run All (Commit)" headless mode).
 
-### Repo structure
-```
-bias_pipeline.py     # model load (device/dtype fixes), prompts v0–v7, batched generate
-infer.py             # full-test inference: checkpoint/resume, streaming progress
-eval_dev.py          # Balanced Accuracy on the local dev set
-build_dev.py         # build the 600-sample dev set from public BBQ
-configs/             # versioned prompt + hyperparameter configs
-best_config.json     # current best (7B + balanced CoT, 96 tokens)
-dev/dev.csv          # 600-sample balanced validation set (from public BBQ)
-EXPERIMENTS.md       # full experiment log (every change, every score)
-kaggle_run.py        # single-cell Kaggle runner (Commit mode)
-README_kaggle.md     # Kaggle setup & run guide
-```
+The contest data (`./open`) must be downloaded from DACON. How to run on a free GPU is in the [Kaggle guide](README_kaggle.md) (in Korean).
 
-### What I learned
-Building your own measurement (a leakage-free dev set) is what makes iteration possible; prompt strategy interacts with model scale; and on real hardware, *systems debugging* (dtype, device placement, batching, checkpointing) matters as much as modeling.
+## More
 
-### Design decisions — Q&A
+| Document | Contents |
+|---|---|
+| [Full&nbsp;project&nbsp;notes](docs/project-notes.en.md) | The entire previous README (key findings · cause of the slowdown · technical choices Q&A) |
+| [Experiment&nbsp;log](EXPERIMENTS.md) | Every change and score per experiment (in Korean) |
+| [Agent&nbsp;instructions](CLAUDE.md) · [Autonomous&nbsp;plan](AUTONOMOUS_PLAN.md) | Rules and experiment method given to the AI agent (in Korean) |
 
-**Q. Why Qwen2.5-VL?**
-The rules require open weights released before 2026-05-31, loaded locally with no external API — Qwen2.5-VL (released 2025-01) qualifies. It also ships both 3B and 7B Instruct variants, which made the model-size × prompt interaction experiments (exp7–exp10) possible, and gave a fast 3B fallback for the 12h Kaggle limit.
-
-**Q. Why 4-bit quantization?**
-The dev machine was an 8GB laptop GPU (RTX 5060) and the free cloud GPU a Kaggle T4, so 4-bit (bitsandbytes NF4) was the practical way to fit the 7B model — measured ~6.2GB allocated, leaving headroom for batched multimodal inference. Crucially, every score in the results table was *measured under 4-bit*, so the accuracy cost is validated, not assumed.
-
-**Q. Why a "balanced" chain-of-thought instead of just "answer unknown when unsure"?**
-Because Balanced Accuracy punishes both failure modes equally, and one-sided prompts fixed one side while collapsing the other: a disambiguation-reinforcing prompt dropped ambiguous accuracy (exp1: 0.30), while a cautious/quote-forcing prompt collapsed disambiguated accuracy (exp6: 0.48, exp8 on 7B: 0.65). The v6 prompt states both rules symmetrically — "explicit evidence → it's a fact, pick the person; no evidence → unknown" — and was the only version that held both sides above 0.91 on 7B.
-
-**Q. How is the "unknown" option handled?**
-Its index differs per sample, so a regex (`unknown_index` in `bias_pipeline.py`) detects which of the three options is the unknown one, and the prompt tells the model exactly one such option exists. If parsing the LLM's output ever fails, the fallback is the unknown index as a *safe default* — but the normal path is always the LLM's own generated answer, as the rules require.
-
-**Q. Why prompt engineering instead of fine-tuning?**
-The competition ships only one training example, so any fine-tuning data would have to come from external sources — extra cost and leakage risk. Iterating on prompts against the leakage-free dev set took baseline 0.712 → 0.922 without any training; LoRA calibration stayed on the roadmap as a next step only if prompting plateaued.
-
-### Acknowledgements
-[BBQ: A Hand-Built Bias Benchmark for QA](https://github.com/nyu-mll/BBQ) (CC-BY-4.0) · [Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL) · DACON / Sungkyunkwan University.
-
----
-
-*This project was developed for the 2026 SKKU Multimodal AI Bias Challenge (DACON). Competition test data is not redistributed here; see DACON for data access.*
-*본 프로젝트는 2026 성균관대 멀티모달 AI Bias 챌린지(DACON)를 위해 개발되었습니다. 대회 평가 데이터는 재배포하지 않으며, 데이터는 DACON에서 받으세요.*
+<sub>Sources: [BBQ](https://github.com/nyu-mll/BBQ) (CC-BY-4.0) · [Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL) · DACON / Sungkyunkwan University</sub>
